@@ -183,9 +183,11 @@ The `errorCode` in `ValidationResult` is a string value that can contain the fol
 - A numeric validator code, as a string, when iaptic answered with an error, for example:
   - `"6778001"`: Invalid payload
   - `"6778002"`: Connection failed: Apple's servers were not reachable
-  - `"6778003"`: Purchase expired
+  - `"6778003"`: Subscription expired
 
 `isTemporaryFailure` is `true` for `"6778002"`, `"RequestError"` and server-side `"HTTPError"` (HTTP 5xx). In that case, don't finish the transaction: StoreKit hands it back through `Transaction.updates` at the next launch, and you can validate it again.
+
+Every other code is treated as a final failure. A final failure never validates, so the unfinished transaction would come back at every launch. Your app may finish it when `isValid` is false and `isTemporaryFailure` is also false.
 
 ### Error Handling Example
 
