@@ -128,6 +128,7 @@ var isActive: Bool
 // Error information
 var errorCode: String?
 var errorMessage: String?
+var isTemporaryFailure: Bool  // store or network unreachable: keep the transaction unfinished, it comes back later
 
 // Purchase details
 var purchases: [Purchase]?
@@ -179,6 +180,12 @@ The `errorCode` in `ValidationResult` is a string value that can contain the fol
 - `"HTTPError"`: HTTP error with server communication
 - `"UnknownError"`: Unknown error occurred during validation
 - `"RequestError"`: Network request failed after multiple attempts
+- A numeric validator code, as a string, when iaptic answered with an error, for example:
+  - `"6778001"`: Invalid payload
+  - `"6778002"`: Connection failed: Apple's servers were not reachable
+  - `"6778003"`: Purchase expired
+
+`isTemporaryFailure` is `true` for `"6778002"`, `"RequestError"` and server-side `"HTTPError"` (HTTP 5xx). In that case, don't finish the transaction: StoreKit hands it back through `Transaction.updates` at the next launch, and you can validate it again.
 
 ### Error Handling Example
 
@@ -200,6 +207,8 @@ if validationResult.isValid {
             print("HTTP Error: \(errorMessage)")
         case "RequestError":
             print("Network error: \(errorMessage)")
+        case "6778002":
+            print("Apple is unreachable, try again later: \(errorMessage)")
         default:
             print("Validation error: \(errorCode) - \(errorMessage)")
         }
@@ -260,7 +269,8 @@ func updateEntitlements() {
 ### Verify a receipt
 
 ```swift
-func verifyWithIaptic(jwsRepresentation: String, productID: String) async {
+@discardableResult
+func verifyWithIaptic(jwsRepresentation: String, productID: String) async -> Bool {
     let response = await iaptic.validateWithJWS(
         productId: productID,
         jwsRepresentation: jwsRepresentation,
@@ -271,8 +281,10 @@ func verifyWithIaptic(jwsRepresentation: String, productID: String) async {
         print("✅ Transaction validated successfully with iaptic")
         // Process the verified transaction
         self.updateEntitlements()
+        return true
     } else {
         print("❌ Transaction validation failed with iaptic: \(response)")
+        return false
     }
 }
 ```
@@ -303,7 +315,7 @@ func refreshPurchases() {
 
 ### Handling Transaction Updates
 
-Set up an observer for transaction updates:
+Set up an observer for transaction updates. Finish a transaction only once iaptic has validated it: if validation failed (for example because Apple was unreachable), the unfinished transaction comes back at the next launch and gets another try.
 
 ```swift
 func observeTransactionUpdates() -> Task<Void, Never> {
@@ -311,13 +323,15 @@ func observeTransactionUpdates() -> Task<Void, Never> {
         for await verificationResult in Transaction.updates {
             switch verificationResult {
             case .verified(let transaction):
-                await self.verifyWithIaptic(jwsRepresentation: verificationResult.jwsRepresentation, productID: transaction.productID)
-                await transaction.finish()
+                if await self.verifyWithIaptic(jwsRepresentation: verificationResult.jwsRepresentation, productID: transaction.productID) {
+                    await transaction.finish()
+                }
                 
             case .unverified(let transaction, let error):
                 // Even with local verification failure, validate with iaptic
-                await self.verifyWithIaptic(jwsRepresentation: verificationResult.jwsRepresentation, productID: transaction.productID)
-                await transaction.finish()
+                if await self.verifyWithIaptic(jwsRepresentation: verificationResult.jwsRepresentation, productID: transaction.productID) {
+                    await transaction.finish()
+                }
             }
         }
     }

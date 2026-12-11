@@ -32,6 +32,10 @@ public class ValidationResult {
     /// Error message if validation failed
     public let errorMessage: String?
     
+    /// True when validation failed for a temporary reason (store or iaptic unreachable,
+    /// network error). Leave the transaction unfinished so StoreKit hands it back later.
+    public let isTemporaryFailure: Bool
+    
     /// Creates a validation result from a successful response
     internal init(isValid: Bool, purchases: [Purchase]? = nil, ineligibleForIntroPrice: [String]? = nil, 
                  productId: String? = nil, validationDate: Date? = nil, warning: String? = nil) {
@@ -43,6 +47,7 @@ public class ValidationResult {
         self.warning = warning
         self.errorCode = nil
         self.errorMessage = nil
+        self.isTemporaryFailure = false
         
         // Determine if expired and active based on purchases
         if let purchases = purchases, !purchases.isEmpty {
@@ -55,7 +60,7 @@ public class ValidationResult {
     }
     
     /// Creates a validation result from an error response
-    internal init(errorCode: String?, errorMessage: String?) {
+    internal init(errorCode: String?, errorMessage: String?, isTemporaryFailure: Bool = false) {
         self.isValid = false
         self.isExpired = false
         self.isActive = false
@@ -66,6 +71,21 @@ public class ValidationResult {
         self.warning = nil
         self.errorCode = errorCode
         self.errorMessage = errorMessage
+        self.isTemporaryFailure = isTemporaryFailure
+    }
+    
+    /// Validator error code: Apple, Google or Microsoft servers are not reachable.
+    static let connectionFailedCode = "6778002"
+    
+    /// Creates a validation result from a validator `ok: false` response.
+    /// The validator sends `code` as a number; a string is accepted as fallback.
+    internal static func fromErrorResponse(_ json: [String: Any]) -> ValidationResult {
+        let errorCode = (json["code"] as? Int).map(String.init) ?? json["code"] as? String
+        return ValidationResult(
+            errorCode: errorCode,
+            errorMessage: json["message"] as? String,
+            isTemporaryFailure: errorCode == connectionFailedCode
+        )
     }
     
     /// Represents a purchase from the validation response
@@ -533,9 +553,7 @@ public class Iaptic {
                             } else {
                                 // Failed validation (not a network error, so don't retry)
                                 print("[Iaptic] Validation failed: \(responseJSON)") // Always print validation failures
-                                let errorCode = responseJSON["code"] as? String
-                                let errorMessage = responseJSON["message"] as? String
-                                let result = ValidationResult(errorCode: errorCode, errorMessage: errorMessage)
+                                let result = ValidationResult.fromErrorResponse(responseJSON)
                                 
                                 request.complete(with: result)
                                 return result
@@ -552,7 +570,7 @@ public class Iaptic {
                     } else {
                         // Client error or we've reached max retries for server error
                         print("[Iaptic] HTTP Error: \(httpResponse.statusCode)") // Always print HTTP errors
-                        let result = ValidationResult(errorCode: "HTTPError", errorMessage: "HTTP Error: \(httpResponse.statusCode)")
+                        let result = ValidationResult(errorCode: "HTTPError", errorMessage: "HTTP Error: \(httpResponse.statusCode)", isTemporaryFailure: httpResponse.statusCode >= 500)
                         request.complete(with: result)
                         return result
                     }
@@ -585,7 +603,7 @@ public class Iaptic {
         
         // If we get here, we've exhausted our retries with errors
         print("[Iaptic] Error validating with iaptic after \(retryCount) retries: \(lastError?.localizedDescription ?? "Unknown error")") // Always print final errors
-        let result = ValidationResult(errorCode: "RequestError", errorMessage: lastError?.localizedDescription ?? "Network request failed after multiple attempts")
+        let result = ValidationResult(errorCode: "RequestError", errorMessage: lastError?.localizedDescription ?? "Network request failed after multiple attempts", isTemporaryFailure: true)
         request.complete(with: result)
         return result
     }
