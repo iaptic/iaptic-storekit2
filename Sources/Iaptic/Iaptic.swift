@@ -195,7 +195,7 @@ public class IapticRequest {
 @available(iOS 15.0, macOS 12.0, watchOS 8.0, tvOS 15.0, *)
 public class Iaptic {
     
-    static let version = "1.0.0"
+    static let version = "1.1.0"
     
     // MARK: - Properties
     
