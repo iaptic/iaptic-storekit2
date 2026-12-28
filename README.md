@@ -89,10 +89,16 @@ for await verificationResult in Transaction.updates {
         
         if validationResult.isValid {
             // Update entitlements
+            await transaction.finish()
+        } else if validationResult.isTemporaryFailure {
+            // Apple or iaptic unreachable: leave the transaction unfinished,
+            // StoreKit hands it back at the next launch and you validate it again.
         }
     }
 }
 ```
+
+Only finish a transaction once iaptic has validated it. See [API.md](API.md#handling-transaction-updates) for the full pattern.
 
 ## Features
 
